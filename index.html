@@ -275,7 +275,7 @@ html.switching::before,html.switching::after,html.switching body::before,html.sw
   <label>فایل Excel (.xlsx / .xls)<input type="file" id="bulkExcelFile" accept=".xlsx,.xls" onchange="previewBulkExcel()"></label>
   <label>تصاویر سؤال‌ها (چند فایل)<input type="file" id="bulkImageFiles" accept="image/png,image/jpeg,image/webp" multiple onchange="refreshBulkPreview()"></label>
  </div>
- <div class="muted">حداکثر ۳۵۵ سؤال در هر نوبت؛ حداکثر حجم هر تصویر ۳ مگابایت. نام فایل تصویر در ستون asset_file باید دقیقاً با نام فایل انتخاب‌شده مطابقت داشته باشد.</div>
+ <div class="muted">حداکثر ۱۰۰ سؤال در هر نوبت؛ حداکثر حجم هر تصویر ۳ مگابایت. نام فایل تصویر در ستون asset_file باید دقیقاً با نام فایل انتخاب‌شده مطابقت داشته باشد.</div>
  <div id="bulkImportStatus" class="status hidden"></div>
  <div id="bulkPreviewWrap" class="hidden"><div class="row"><h3>پیش‌نمایش و کنترل اطلاعات</h3><span id="bulkPreviewCount" class="pill"></span></div><div id="bulkPreviewList"></div><div class="row"><button class="btn" id="bulkImportSaveButton" onclick="executeBulkImport()" disabled>تأیید و ثبت همه سؤال‌ها</button><button class="btn secondary" onclick="resetBulkImport()">پاک‌کردن انتخاب‌ها</button></div></div>
 </section>
