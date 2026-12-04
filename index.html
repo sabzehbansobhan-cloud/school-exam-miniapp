@@ -488,6 +488,11 @@ function bulkShowStatus(msg,isError=false){const el=document.getElementById('bul
 function refreshBulkPreview(){const files=Array.from(document.getElementById('bulkImageFiles').files||[]);bulkImageMap={};files.forEach(f=>bulkImageMap[f.name.toLowerCase()]=f);if(!bulkRows.length)return;const root=document.getElementById('bulkPreviewList');root.innerHTML='';let errors=0;bulkRows.forEach((q,i)=>{const issues=[];if(!['10','11','12'].includes(q.grade))issues.push('پایه باید ۱۰، ۱۱ یا ۱۲ باشد');if(!['تجربی','ریاضی'].includes(q.track))issues.push('رشته نامعتبر است');if(!q.subject)issues.push('درس خالی است');if(!['A','B','C','D'].includes(q.correct))issues.push('پاسخ صحیح باید A تا D یا ۱ تا ۴ باشد');if(q.contentType==='image'){if(!q.assetFile)issues.push('نام تصویر در asset_file خالی است');else if(!bulkImageMap[q.assetFile.toLowerCase()])issues.push('فایل تصویر انتخاب نشده یا نام آن تطبیق ندارد');}else if(!q.text||![q.a,q.b,q.c,q.d].every(Boolean))issues.push('متن سؤال و هر چهار گزینه لازم است');if(q.contentType==='image'&&q.assetFile&&bulkImageMap[q.assetFile.toLowerCase()]&&bulkImageMap[q.assetFile.toLowerCase()].size>3*1024*1024)issues.push('حجم تصویر بیش از ۳ مگابایت است');if(issues.length)errors++;
  const card=document.createElement('div');card.className='exam';const title=document.createElement('b');title.textContent='سؤال '+(i+1)+' | '+(q.subject||'بدون درس')+' | '+(q.contentType==='image'?'تصویری':'متنی');const meta=document.createElement('div');meta.className='muted';meta.textContent='پایه '+q.grade+' | '+q.track+' | '+(q.chapter||'بدون فصل')+' | پاسخ: '+(q.correct||'نامشخص');const body=document.createElement('div');body.textContent=q.contentType==='image'?'فایل تصویر: '+(q.assetFile||'تعیین نشده'):q.text;const status=document.createElement('div');status.className=issues.length?'bad':'good';status.textContent=issues.length?'⚠ '+issues.join('؛ '):'✓ اطلاعات اولیه معتبر است';card.append(title,meta,body,status);root.appendChild(card);});document.getElementById('bulkPreviewWrap').classList.remove('hidden');document.getElementById('bulkPreviewCount').textContent=bulkRows.length+' سؤال | '+errors+' مورد نیازمند اصلاح';bulkValidated=errors===0;document.getElementById('bulkImportSaveButton').disabled=!bulkValidated;bulkShowStatus(errors?'ابتدا خطاهای پیش‌نمایش را در فایل اکسل یا انتخاب تصاویر اصلاح کن.':'همه ردیف‌ها از نظر ساختار اولیه معتبرند. قبل از ثبت، پیش‌نمایش را بررسی کن.',!!errors);}
 function readBulkFileData(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(new Error('خواندن تصویر ناموفق بود: '+file.name));r.readAsDataURL(file);});}
+// نشانی تصویرهای موفق روی همین مرورگر نگه‌داری می‌شود تا اجرای بعدی از همان‌جا ادامه پیدا کند.
+function bulkImageCacheKey(file){return 'schoolBulkImageCache:v1:'+String(session||'guest')+':'+encodeURIComponent(file.name)+':'+file.size+':'+file.lastModified;}
+function bulkGetCachedImage(file){try{const u=localStorage.getItem(bulkImageCacheKey(file));return /^https:\/\//i.test(String(u||''))?u:'';}catch(e){return '';}}
+function bulkSetCachedImage(file,url){try{localStorage.setItem(bulkImageCacheKey(file),url);}catch(e){}}
+function bulkClearImageCache(jobs){try{jobs.forEach(j=>localStorage.removeItem(bulkImageCacheKey(j.file)));}catch(e){}}
 function postAdminBulkQuestions(payload){return new Promise((resolve,reject)=>{const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16))).map(x=>x.toString(16).padStart(2,'0')).join('');let frame=document.getElementById('bulkQuestionSaveFrame');if(!frame){frame=document.createElement('iframe');frame.name='bulkQuestionSaveFrame';frame.id='bulkQuestionSaveFrame';frame.style.display='none';document.body.appendChild(frame)}const form=document.createElement('form');form.method='POST';form.action=API_URL;form.target='bulkQuestionSaveFrame';form.style.display='none';const fields={action:'adminBulkSaveQuestions',session:session,requestId:requestId,payload:JSON.stringify(payload)};Object.keys(fields).forEach(k=>{const input=document.createElement('input');input.type='hidden';input.name=k;input.value=fields[k];form.appendChild(input)});document.body.appendChild(form);form.submit();setTimeout(()=>{if(form.isConnected)form.remove()},90000);let tries=0;const timer=setInterval(()=>{tries++;api('adminBulkQuestionSaveStatus',{requestId}).then(d=>{if(d.pending)return;clearInterval(timer);resolve(d.result)}).catch(err=>{clearInterval(timer);reject(err)});if(tries>=90){clearInterval(timer);reject(new Error('ثبت گروهی بیش از حد طول کشید؛ وضعیت بانک را بررسی کن و دوباره همان فایل را بدون بررسی تکراری ثبت نکن.'))}},1500);});}
 async function executeBulkImport(){
  if(!bulkValidated||!bulkRows.length)return;
@@ -498,23 +503,38 @@ async function executeBulkImport(){
   const imageJobs=[];
   bulkRows.forEach((q,index)=>{if(q.contentType==='image')imageJobs.push({index,file:bulkImageMap[q.assetFile.toLowerCase()]})});
   let completed=0,nextJob=0;
-  const concurrency=Math.min(2,imageJobs.length);
+  const concurrency=Math.min(5,imageJobs.length);
   async function imageWorker(){
    while(true){
     const jobIndex=nextJob++;
     if(jobIndex>=imageJobs.length)return;
     const job=imageJobs[jobIndex];
-    bulkShowStatus('در حال بارگذاری تصاویر: '+completed+' از '+imageJobs.length+'؛ حداکثر ۲ تصویر هم‌زمان…');
+    const cachedUrl=bulkGetCachedImage(job.file);
+    if(cachedUrl){
+     payloadRows[job.index].image=cachedUrl;
+     completed++;
+     bulkShowStatus('بازیابی تصویرهای قبلی: '+completed+' از '+imageJobs.length+'…');
+     continue;
+    }
+    bulkShowStatus('در حال بارگذاری تصاویر: '+completed+' از '+imageJobs.length+'؛ حداکثر ۵ تصویر هم‌زمان…');
     const data=await readBulkFileData(job.file);
     const url=await uploadAdminBulkImage(data);
     payloadRows[job.index].image=url;
+    bulkSetCachedImage(job.file,url);
     completed++;
-    bulkShowStatus('تصاویر بارگذاری‌شده: '+completed+' از '+imageJobs.length+'…');
+    bulkShowStatus('تصاویر آماده‌شده: '+completed+' از '+imageJobs.length+'…');
    }
   }
   if(imageJobs.length)await Promise.all(Array.from({length:concurrency},()=>imageWorker()));
-  bulkShowStatus('تصاویر بارگذاری شدند؛ در حال ثبت یکجای '+total+' سؤال در بانک…');
+  // هر تصویر باید در خانهٔ سؤال اصلی خودش باشد؛ هیچ ردیفی جابه‌جا نمی‌شود.
+  const missingImageIndexes=bulkRows.reduce((out,q,i)=>{
+   if(q.contentType==='image'&&!/^https:\/\//i.test(String(payloadRows[i].image||'')))out.push(i+1);
+   return out;
+  },[]);
+  if(missingImageIndexes.length)throw new Error('تصویر سؤال‌های شماره '+missingImageIndexes.join('، ')+' آماده نشده است؛ هیچ سؤالی ثبت نشد.');
+  bulkShowStatus('همه تصاویر آماده‌اند؛ در حال ثبت '+total+' سؤال به همان ترتیب فایل اکسل…');
   const result=await postAdminBulkQuestions({questions:payloadRows});
+  bulkClearImageCache(imageJobs);
   bulkShowStatus(result.message||total+' سؤال ثبت شد.');
   notice(result.message||'ورود گروهی با موفقیت انجام شد.');
   bulkValidated=false;button.disabled=true;setTimeout(()=>backToAdmin(),1200);
