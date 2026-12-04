@@ -338,7 +338,7 @@ html.switching::before,html.switching::after,html.switching body::before,html.sw
 <div id="questionImageLightbox" class="hidden" onclick="closeQuestionImage()" style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;padding:16px;cursor:zoom-out"><img id="questionImageLightboxImg" alt="نمای بزرگ تصویر سؤال" style="max-width:100%;max-height:100%;object-fit:contain"></div>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
-const API_URL='https://script.google.com/macros/s/AKfycbzcLYFPUAhD6gxC30OkUsYYbVqFvLFL9OR2xMRdm9DsxIYq1LCnUK8ADuJH96nir2Kd/exec';
+const API_URL=location.origin+'/api';
 const session=new URLSearchParams(location.search).get('session');let active=null,timerHandle=null,remaining=0,answerState={},saving=0;
 let themeAccountKey='schoolMiniAppTheme:guest';
 function applyTheme(theme){const chosen=theme==='dark'?'dark':'light';document.documentElement.setAttribute('data-theme',chosen);const icon=document.getElementById('themeIcon'),label=document.getElementById('themeLabel'),button=document.getElementById('themeToggle');if(icon)icon.textContent=chosen==='dark'?'🌙':'☀️';if(label)label.textContent=chosen==='dark'?'مود شب':'مود روز';if(button)button.setAttribute('aria-label',chosen==='dark'?'فعال‌کردن مود روز':'فعال‌کردن مود شب');try{localStorage.setItem(themeAccountKey,chosen)}catch(e){}}
