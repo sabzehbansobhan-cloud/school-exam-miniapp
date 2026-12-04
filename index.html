@@ -447,25 +447,31 @@ async function uploadAdminBulkImage(data){
  document.body.appendChild(form);
  try{
   form.submit();
-  setTimeout(()=>{if(form.isConnected)form.remove()},60000);
+  // حذف فرم پس از ارسال، درخواست POST در حال اجرا را لغو نمی‌کند.
+  setTimeout(()=>{if(form.isConnected)form.remove()},90000);
   let consecutiveErrors=0;
-  for(let poll=0;poll<240;poll++){
-   await new Promise(resolve=>setTimeout(resolve,2000));
+  for(let poll=0;poll<180;poll++){
+   await new Promise(resolve=>setTimeout(resolve,4000));
    try{
     const d=await api('adminBulkImageStatus',{requestId});
     consecutiveErrors=0;
     if(d.pending)continue;
     if(!d.url)throw new Error('سرور پاسخ بارگذاری تصویر را بدون نشانی برگرداند.');
+    // پس از دریافت مطمئن نشانی، نتیجه موقت را تأیید و پاک می‌کنیم.
+    api('adminBulkImageAck',{requestId}).catch(()=>{});
     return d.url;
    }catch(err){
-    // خطای موقت شبکه یا شلوغی Apps Script را فوراً به‌عنوان شکست تصویر تلقی نکن.
-    if(err&&err.message&&/بارگذاری تصویر ناموفق|فرمت تصویر|حجم تصویر|درخواست تصویر نامعتبر|متعلق به حساب|دسترسی|حساب کاربری فعال/i.test(err.message))throw err;
+    // خطاهای قطعی را فوراً گزارش کن؛ خطاهای موقت شبکه/شلوغی را با فاصله بیشتر دوباره بررسی کن.
+    if(err&&err.message&&/بارگذاری تصویر ناموفق|فرمت تصویر|حجم تصویر|درخواست تصویر نامعتبر|متعلق به حساب|دسترسی|حساب کاربری فعال/i.test(err.message)){
+     api('adminBulkImageAck',{requestId}).catch(()=>{});
+     throw err;
+    }
     consecutiveErrors++;
-    if(consecutiveErrors>=8)throw new Error('سرور برای چندین بار پاسخ نداد؛ بارگذاری این تصویر متوقف شد. جزئیات: '+(err.message||'خطای اتصال'));
-    await new Promise(resolve=>setTimeout(resolve,Math.min(8000,1500*consecutiveErrors)));
+    if(consecutiveErrors>=12)throw new Error('سرور پس از ۱۲ تلاش متوالی پاسخ نداد. این تصویر کامل نشده و می‌توان بعداً ادامه داد. جزئیات: '+(err.message||'خطای اتصال'));
+    await new Promise(resolve=>setTimeout(resolve,Math.min(12000,2000*Math.pow(1.5,consecutiveErrors-1))));
    }
   }
-  throw new Error('پاسخ بارگذاری تصویر در زمان مجاز دریافت نشد.');
+  throw new Error('پس از ۱۲ دقیقه هنوز نتیجه بارگذاری تصویر دریافت نشده است.');
  }finally{
   if(form.isConnected)form.remove();
   setTimeout(()=>{if(frame.isConnected)frame.remove()},1000);
@@ -503,7 +509,9 @@ async function executeBulkImport(){
   const imageJobs=[];
   bulkRows.forEach((q,index)=>{if(q.contentType==='image')imageJobs.push({index,file:bulkImageMap[q.assetFile.toLowerCase()]})});
   let completed=0,nextJob=0;
-  const concurrency=Math.min(5,imageJobs.length);
+  // سه آپلود هم‌زمان، فشار کمتری به Apps Script و درخواست‌های بررسی وضعیت وارد می‌کند.
+  const concurrency=Math.min(3,imageJobs.length);
+  const workerErrors=[];
   async function imageWorker(){
    while(true){
     const jobIndex=nextJob++;
@@ -516,16 +524,24 @@ async function executeBulkImport(){
      bulkShowStatus('بازیابی تصویرهای قبلی: '+completed+' از '+imageJobs.length+'…');
      continue;
     }
-    bulkShowStatus('در حال بارگذاری تصاویر: '+completed+' از '+imageJobs.length+'؛ حداکثر ۵ تصویر هم‌زمان…');
-    const data=await readBulkFileData(job.file);
-    const url=await uploadAdminBulkImage(data);
-    payloadRows[job.index].image=url;
-    bulkSetCachedImage(job.file,url);
-    completed++;
-    bulkShowStatus('تصاویر آماده‌شده: '+completed+' از '+imageJobs.length+'…');
+    try{
+     bulkShowStatus('در حال بارگذاری تصاویر: '+completed+' از '+imageJobs.length+'؛ حداکثر ۳ تصویر هم‌زمان…');
+     const data=await readBulkFileData(job.file);
+     const url=await uploadAdminBulkImage(data);
+     payloadRows[job.index].image=url;
+     bulkSetCachedImage(job.file,url);
+     completed++;
+     bulkShowStatus('تصاویر آماده‌شده: '+completed+' از '+imageJobs.length+'…');
+    }catch(err){
+     workerErrors.push('سؤال '+(job.index+1)+'، فایل '+job.file.name+': '+(err&&err.message?err.message:'خطای نامشخص'));
+    }
    }
   }
-  if(imageJobs.length)await Promise.all(Array.from({length:concurrency},()=>imageWorker()));
+  if(imageJobs.length){
+   // منتظر تمام workerها می‌مانیم تا بعد از اولین خطا، آپلودهای دیگر در پس‌زمینه رها نشوند.
+   await Promise.all(Array.from({length:concurrency},()=>imageWorker()));
+  }
+  if(workerErrors.length)throw new Error('تعدادی تصویر کامل نشدند؛ سؤال‌ها هنوز ثبت نشده‌اند.\n'+workerErrors.join('\n'));
   // هر تصویر باید در خانهٔ سؤال اصلی خودش باشد؛ هیچ ردیفی جابه‌جا نمی‌شود.
   const missingImageIndexes=bulkRows.reduce((out,q,i)=>{
    if(q.contentType==='image'&&!/^https:\/\//i.test(String(payloadRows[i].image||'')))out.push(i+1);
