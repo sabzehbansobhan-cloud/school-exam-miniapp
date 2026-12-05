@@ -707,7 +707,7 @@ function renderQuestions(qs){
   [['A',q.a],['B',q.b],['C',q.c],['D',q.d]].forEach(([key,val])=>{
    const label=document.createElement('label');label.className='opt';
    const input=document.createElement('input');input.type='radio';input.name='q_'+q.questionId;input.value=key;input.checked=answerState[q.questionId]===key;input.onchange=()=>choose(q.questionId,key);
-   const span=document.createElement('span');span.textContent=q.contentType==='image'?key:(key+' ـ '+(val||''));
+   const span=document.createElement('span');span.textContent=q.contentType==='image'?String(['1','2','3','4'][['A','B','C','D'].indexOf(key)]):(key+' ـ '+(val||''));
    label.append(input,span);box.appendChild(label);
   });root.appendChild(box);
  });updateCount();
