@@ -437,45 +437,62 @@ function postTeacherQuestion(payload){return new Promise((resolve,reject)=>{
 async function saveQuestion(ev){ev.preventDefault();const f=ev.target,b=f.querySelector('button[type=submit]');b.disabled=true;try{const file=document.getElementById('questionImage').files[0];if(file){if(file.size>3*1024*1024)throw new Error('حجم تصویر حداکثر ۳ مگابایت باشد.');const data=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file)});document.getElementById('imageState').textContent='در حال بارگذاری تصویر…';selectedImageUrl=await uploadQuestionImage(data)}const p=Object.fromEntries(new FormData(f).entries());p.questionId=editQuestionId;p.contentType=f.elements.contentType.value;p.image=selectedImageUrl;const result=await postTeacherQuestion(p);notice(result.message);backToBank()}catch(e){notice(e.message)}finally{b.disabled=false}}
 
 
-async function uploadAdminBulkImage(data){
- const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16))).map(x=>x.toString(16).padStart(2,'0')).join('');
- const frameName='adminBulkImageFrame_'+requestId;
- const frame=document.createElement('iframe');frame.name=frameName;frame.id=frameName;frame.style.display='none';document.body.appendChild(frame);
- const form=document.createElement('form');form.method='POST';form.action=API_URL;form.target=frameName;form.style.display='none';
- const fields={action:'adminBulkQuestionImage',session:session,requestId:requestId,data:data};
- Object.keys(fields).forEach(k=>{const input=document.createElement('input');input.type='hidden';input.name=k;input.value=fields[k];form.appendChild(input)});
- document.body.appendChild(form);
- try{
-  form.submit();
-  // حذف فرم پس از ارسال، درخواست POST در حال اجرا را لغو نمی‌کند.
-  setTimeout(()=>{if(form.isConnected)form.remove()},90000);
-  let consecutiveErrors=0;
-  for(let poll=0;poll<180;poll++){
-   await new Promise(resolve=>setTimeout(resolve,4000));
-   try{
-    const d=await api('adminBulkImageStatus',{requestId});
-    consecutiveErrors=0;
-    if(d.pending)continue;
-    if(!d.url)throw new Error('سرور پاسخ بارگذاری تصویر را بدون نشانی برگرداند.');
-    // پس از دریافت مطمئن نشانی، نتیجه موقت را تأیید و پاک می‌کنیم.
-    api('adminBulkImageAck',{requestId}).catch(()=>{});
-    return d.url;
-   }catch(err){
-    // خطاهای قطعی را فوراً گزارش کن؛ خطاهای موقت شبکه/شلوغی را با فاصله بیشتر دوباره بررسی کن.
-    if(err&&err.message&&/بارگذاری تصویر ناموفق|فرمت تصویر|حجم تصویر|درخواست تصویر نامعتبر|متعلق به حساب|دسترسی|حساب کاربری فعال/i.test(err.message)){
+async function uploadAdminBulkImage(data, questionNumber, progressLabel){
+ const makeRequestId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16))).map(x=>x.toString(16).padStart(2,'0')).join('');
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ let lastError='پاسخ سرور در زمان مجاز دریافت نشد.';
+ // تلاش اول حداکثر ۱۰ دقیقه؛ تلاش دوم و سوم هر کدام حداکثر ۵ دقیقه.
+ const attemptDurations=[10*60*1000,5*60*1000,5*60*1000]; // مهلت واقعی هر تلاش
+ for(let attempt=1;attempt<=3;attempt++){
+  const requestId=makeRequestId();
+  const frameName='adminBulkImageFrame_'+requestId;
+  const frame=document.createElement('iframe');frame.name=frameName;frame.id=frameName;frame.style.display='none';document.body.appendChild(frame);
+  const form=document.createElement('form');form.method='POST';form.action=API_URL;form.target=frameName;form.style.display='none';
+  const fields={action:'adminBulkQuestionImage',session:session,requestId:requestId,data:data};
+  Object.keys(fields).forEach(k=>{const input=document.createElement('input');input.type='hidden';input.name=k;input.value=fields[k];form.appendChild(input)});
+  document.body.appendChild(form);
+  let fatalError=null;
+  try{
+   form.submit();
+   // فرم پس از ارسال حذف می‌شود؛ حذف آن درخواست در حال اجرا را لغو نمی‌کند.
+   setTimeout(()=>{if(form.isConnected)form.remove()},90000);
+   let consecutiveErrors=0;
+   const deadline=Date.now()+attemptDurations[attempt-1];
+   while(Date.now()<deadline){
+    await wait(Math.min(4000,Math.max(0,deadline-Date.now())));
+    try{
+     const d=await api('adminBulkImageStatus',{requestId});
+     consecutiveErrors=0;
+     if(d.pending)continue;
+     if(!d.url)throw new Error('سرور پاسخ بارگذاری تصویر را بدون نشانی برگرداند.');
+     // فقط پس از دریافت موفق نشانی، نتیجه موقت سرور تأیید و پاک می‌شود.
      api('adminBulkImageAck',{requestId}).catch(()=>{});
-     throw err;
+     return d.url;
+    }catch(err){
+     const message=err&&err.message?err.message:'خطای اتصال';
+     if(/بارگذاری تصویر ناموفق|فرمت تصویر|حجم تصویر|درخواست تصویر نامعتبر|متعلق به حساب|دسترسی|حساب کاربری فعال/i.test(message)){
+      fatalError=err;break;
+     }
+     lastError=message;
+     consecutiveErrors++;
+     // خطاهای موقت شبکه یا شلوغی باعث توقف زودهنگام این نوبت نمی‌شوند.
+     if(consecutiveErrors>=4){
+      bulkShowStatus((progressLabel||'تصویر سؤال '+questionNumber)+' | تلاش '+attempt+' از ۳: ارتباط با سرور ناپایدار است؛ همچنان در حال بررسی…');
+      await wait(Math.min(8000,2000*(consecutiveErrors-3)));
+     }
     }
-    consecutiveErrors++;
-    if(consecutiveErrors>=12)throw new Error('سرور پس از ۱۲ تلاش متوالی پاسخ نداد. این تصویر کامل نشده و می‌توان بعداً ادامه داد. جزئیات: '+(err.message||'خطای اتصال'));
-    await new Promise(resolve=>setTimeout(resolve,Math.min(12000,2000*Math.pow(1.5,consecutiveErrors-1))));
    }
+   if(fatalError)throw fatalError;
+  }finally{
+   if(form.isConnected)form.remove();
+   setTimeout(()=>{if(frame.isConnected)frame.remove()},1000);
   }
-  throw new Error('پس از ۱۲ دقیقه هنوز نتیجه بارگذاری تصویر دریافت نشده است.');
- }finally{
-  if(form.isConnected)form.remove();
-  setTimeout(()=>{if(frame.isConnected)frame.remove()},1000);
+  if(attempt<3){
+   const nextWait=attempt===1?'۵ دقیقه':'۵ دقیقه';
+   bulkShowStatus((progressLabel||'تصویر سؤال '+questionNumber)+' پاسخ نگرفت؛ سامانه به‌صورت خودکار تلاش '+(attempt+1)+' از ۳ را آغاز می‌کند. مهلت این تلاش '+nextWait+' است. تصاویر دیگر هم‌زمان در حال بارگذاری‌اند.');
+  }
  }
+ throw new Error('پس از ۳ تلاش خودکار (۱۰ دقیقه برای تلاش اول و ۵ دقیقه برای هر یک از دو تلاش بعدی)، پاسخ بارگذاری دریافت نشد. آخرین خطا: '+lastError);
 }
 
 // ورود گروهی سؤال‌ها از Excel؛ تصاویر به‌صورت فایل‌های جداگانه و با نام متناظر انتخاب می‌شوند.
@@ -527,7 +544,7 @@ async function executeBulkImport(){
     try{
      bulkShowStatus('در حال بارگذاری تصاویر: '+completed+' از '+imageJobs.length+'؛ حداکثر ۳ تصویر هم‌زمان…');
      const data=await readBulkFileData(job.file);
-     const url=await uploadAdminBulkImage(data);
+     const url=await uploadAdminBulkImage(data,job.index+1,'تصویر سؤال '+(job.index+1));
      payloadRows[job.index].image=url;
      bulkSetCachedImage(job.file,url);
      completed++;
